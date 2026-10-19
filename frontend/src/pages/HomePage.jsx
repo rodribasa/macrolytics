@@ -21,6 +21,9 @@ const RECENT_UPDATES_QUERY = `
     OR message LIKE '%PBI%'
     OR message LIKE '%fiscal%'
     OR message LIKE '%consumer confidence%'
+    OR message LIKE '%wage%'
+    OR message LIKE '%basic basket%'
+    OR message LIKE '%poverty%'
   ORDER BY date DESC
   LIMIT 100
 `
@@ -51,6 +54,10 @@ const sections = [
   {
     label: 'Sector Financiero',
     to: '/financial-sector',
+  },
+  {
+    label: 'Social',
+    to: '/social',
   },
   {
     label: 'Análisis UVA',

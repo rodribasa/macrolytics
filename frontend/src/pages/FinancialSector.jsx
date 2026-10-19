@@ -389,18 +389,37 @@ function FinancialSector() {
           tienen exactamente el mismo universo contable.
         </p>
         <div className="chart-row financial-chart-row">
-          <ChartCard title="Crédito total y mora estimada" subtitle="Último saldo mensual, en millones de ARS.">
+          <ChartCard title="Crédito total, mora estimada y tasa de morosidad" subtitle="Saldos mensuales en el eje izquierdo; tasa oficial de irregularidad en el eje derecho.">
             <FinancialPlot data={[
               createLineTrace(monthlyValues(dailyRows, 'creditos_sector_privado_millones_ars'), 'Crédito total', { mode: 'lines' }),
               createLineTrace(analysis.creditQuality, 'Mora estimada', { yKey: 'estimatedDelinquent', mode: 'lines' }),
-            ]} layout={{ yaxis: { title: 'Millones de ARS' } }} />
+              createLineTrace(analysis.creditQuality, 'Mora / crédito total', {
+                yKey: 'ratio',
+                mode: 'lines+markers',
+                yAxis: 'y2',
+              }),
+            ]} layout={{
+              margin: { right: 70 },
+              yaxis: { title: 'Millones de ARS', rangemode: 'tozero' },
+              yaxis2: {
+                title: 'Morosidad (%)',
+                overlaying: 'y',
+                side: 'right',
+                rangemode: 'tozero',
+              },
+            }} />
           </ChartCard>
-          <ChartCard title="Morosidad del crédito" subtitle="Financiaciones irregulares como porcentaje del total.">
+          <ChartCard title="Morosidad del crédito por segmento" subtitle="Tasa de irregularidad dentro de cada segmento; Familias y Empresas no suman el total.">
             <FinancialPlot data={[
-              createLineTrace(analysis.creditQuality, 'Sistema financiero', { yKey: 'ratio', mode: 'lines+markers' }),
+              createLineTrace(analysis.creditQuality, 'Sector privado', { yKey: 'ratio', mode: 'lines+markers' }),
               createLineTrace(analysis.creditQuality, 'Empresas', { yKey: 'companies', mode: 'lines' }),
               createLineTrace(analysis.creditQuality, 'Familias', { yKey: 'families', mode: 'lines' }),
             ]} layout={{ yaxis: { title: 'Porcentaje' } }} />
+            <p className="chart-description">
+              La serie de Empresas llega hasta junio de 2025. Desde julio de
+              2025, la planilla vigente del BCRA publica el total del sector
+              privado y Familias, pero no una tasa separada para Empresas.
+            </p>
           </ChartCard>
         </div>
         <ChartCard title="Créditos y depósitos privados en moneda extranjera" subtitle="Saldos diarios expresados en millones de USD.">

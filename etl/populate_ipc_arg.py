@@ -1,96 +1,77 @@
 #!/usr/bin/env python3
-"""
-Fetch Argentina's national CPI indices from Datos Argentina and store them in Dolt.
+"""Load the next missing month of national CPI indices from INDEC into Dolt."""
 
-The API republishes official INDEC data. Dates are stored exactly as returned
-by the API, using the first day of each monthly observation period.
-"""
-
-from __future__ import annotations
-
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+from io import BytesIO
 import logging
-import os
-from datetime import datetime
-from typing import Any
 
 import pandas as pd
 import requests
 
 from utils.db_manager import DoltDBManager
-
+from utils.utils import fetch_dolthub_data
 
 LOGGER = logging.getLogger(__name__)
+CSV_URL = "https://www.indec.gob.ar/ftp/cuadros/economia/serie_ipc_divisiones.csv"
 
-API_URL = "https://apis.datos.gob.ar/series/api/series"
-DEFAULT_LAST_PERIODS = 5
-
-# Database column -> Datos Argentina series ID.
+# Database column -> official INDEC series code.
 IPC_SERIES = {
-    "nivel_general": "145.3_INGNACNAL_DICI_M_15",
-    "alimentos_bebidas_no_alcoholicas": "146.3_IALIMENNAL_DICI_M_45",
-    "bebidas_alcoholicas_tabaco": "146.3_IBEBIDANAL_DICI_M_39",
-    "prendas_vestir_calzado": "146.3_IPRENDANAL_DICI_M_35",
-    "vivienda_agua_electricidad_gas_combustibles": "146.3_IVIVIENNAL_DICI_M_52",
-    "equipamiento_mantenimiento_hogar": "146.3_IEQUIPANAL_DICI_M_46",
-    "salud": "146.3_ISALUDNAL_DICI_M_18",
-    "transporte": "146.3_ITRANSPNAL_DICI_M_23",
-    "comunicacion": "146.3_ICOMUNINAL_DICI_M_27",
-    "recreacion_cultura": "146.3_IRECREANAL_DICI_M_31",
-    "educacion": "146.3_IEDUCACNAL_DICI_M_22",
-    "restaurantes_hoteles": "146.3_IRESTAUNAL_DICI_M_33",
-    "bienes_servicios_varios": "146.3_IBIENESNAL_DICI_M_36",
-    "estacional": "148.3_IESTACINAL_DICI_M_25",
-    "nucleo": "148.3_INUCLEONAL_DICI_M_19",
-    "regulados": "148.3_IREGULANAL_DICI_M_22",
-    "bienes": "147.3_IBIENESNAL_DICI_T_19",
-    "servicios": "147.3_ISERVICNAL_DICI_T_22",
+    "nivel_general": "0",
+    "alimentos_bebidas_no_alcoholicas": "01",
+    "bebidas_alcoholicas_tabaco": "02",
+    "prendas_vestir_calzado": "03",
+    "vivienda_agua_electricidad_gas_combustibles": "04",
+    "equipamiento_mantenimiento_hogar": "05",
+    "salud": "06",
+    "transporte": "07",
+    "comunicacion": "08",
+    "recreacion_cultura": "09",
+    "educacion": "10",
+    "restaurantes_hoteles": "11",
+    "bienes_servicios_varios": "12",
+    "estacional": "Estacional",
+    "nucleo": "Núcleo",
+    "regulados": "Regulados",
+    "bienes": "B",
+    "servicios": "S",
 }
 
 
-def fetch_ipc(last_periods: int = DEFAULT_LAST_PERIODS) -> pd.DataFrame:
-    """
-    Fetch the latest national CPI observations from Datos Argentina.
-
-    Args:
-        last_periods:
-            Number of most recent monthly observations to request.
-            Use a large value, such as 1000, for the initial historical load.
-
-    Returns:
-        A DataFrame whose columns match the ipc_argentina table.
-    """
-    if last_periods <= 0:
-        raise ValueError("last_periods must be greater than zero")
-
-    response = requests.get(
-        API_URL,
-        params={
-            "ids": ",".join(IPC_SERIES.values()),
-            "last": last_periods,
-            "metadata": "none",
-        },
-        timeout=45,
+def parse_ipc(content: bytes, period: date) -> pd.DataFrame:
+    """Select the requested month's 18 national index levels."""
+    table = pd.read_csv(
+        BytesIO(content), sep=";", decimal=",", encoding="latin1",
+        dtype={"Codigo": str},
     )
+    rows = table.loc[
+        (table["Region"] == "Nacional") & (table["Periodo"] == int(period.strftime("%Y%m")))
+    ]
+    if rows.empty:
+        LOGGER.info("INDEC has not published national IPC for %s yet", period)
+        return pd.DataFrame()
+    values = rows.set_index("Codigo")["Indice_IPC"]
+    if not values.index.is_unique:
+        raise ValueError(f"Duplicate IPC series for {period}")
+    values = pd.to_numeric(values.reindex(IPC_SERIES.values()), errors="raise")
+    if values.isna().any():
+        raise ValueError(f"Incomplete IPC series for {period}")
+    return pd.DataFrame([[period, *values]], columns=["fecha", *IPC_SERIES])
+
+
+def fetch_ipc(period: date) -> pd.DataFrame:
+    """Download INDEC's historical CSV and select one observation period."""
+    LOGGER.info("Fetching IPC for %s: %s", period, CSV_URL)
+    response = requests.get(CSV_URL, timeout=45)
+    if response.status_code == 404:
+        LOGGER.info("INDEC IPC CSV is not available")
+        return pd.DataFrame()
     response.raise_for_status()
-
-    data = response.json().get("data", [])
-    if not data:
-        raise RuntimeError("Datos Argentina returned no IPC observations")
-
-    columns = ["fecha", *IPC_SERIES]
-    ipc = pd.DataFrame(data, columns=columns)
-
-    ipc["fecha"] = pd.to_datetime(ipc["fecha"], errors="raise").dt.date
-    ipc = ipc.dropna().sort_values("fecha").reset_index(drop=True)
-
-    LOGGER.info(
-        "Fetched %s IPC periods from %s through %s",
-        len(ipc),
-        ipc["fecha"].min(),
-        ipc["fecha"].max(),
-    )
-
-    return ipc
+    # INDEC also serves its missing-file page with HTTP 200.
+    if b'value="Error/Default"' in response.content:
+        LOGGER.info("INDEC IPC CSV is not available")
+        return pd.DataFrame()
+    return parse_ipc(response.content, period)
 
 
 def upsert_ipc(db: DoltDBManager, ipc: pd.DataFrame) -> None:
@@ -98,14 +79,13 @@ def upsert_ipc(db: DoltDBManager, ipc: pd.DataFrame) -> None:
     Insert new IPC rows and update existing rows when published values change.
     """
     if ipc.empty:
-        LOGGER.info("No IPC observations to store")
-        return
+        raise RuntimeError("No usable IPC observations to store")
 
     value_columns = list(IPC_SERIES)
     columns = ["fecha", *value_columns]
     placeholders = ", ".join(["%s"] * len(columns))
     updates = ", ".join(
-        f"{column}=VALUES({column})"
+        f"{column}=COALESCE(VALUES({column}), {column})"
         for column in value_columns
     )
 
@@ -117,8 +97,11 @@ def upsert_ipc(db: DoltDBManager, ipc: pd.DataFrame) -> None:
 
     affected_rows = 0
 
-    for row in ipc.itertuples(index=False, name=None):
-        result = db.query(sql, row)
+    for row in ipc[columns].itertuples(index=False, name=None):
+        # PyMySQL cannot serialize pandas NaN. NULL represents an unpublished
+        # value on insert; COALESCE preserves existing values on update.
+        values = tuple(None if pd.isna(value) else value for value in row)
+        result = db.query(sql, values)
         affected_rows += result[0]["affected_rows"]
 
     LOGGER.info(
@@ -129,36 +112,31 @@ def upsert_ipc(db: DoltDBManager, ipc: pd.DataFrame) -> None:
 
 
 def main() -> None:
-    """
-    Fetch IPC data, persist it and create a Dolt commit.
-    """
-    last_periods = int(
-        os.getenv("IPC_LAST_PERIODS", DEFAULT_LAST_PERIODS)
-    )
+    """Load one month after the latest IPC observation published on DoltHub."""
+    latest = fetch_dolthub_data("SELECT MAX(fecha) AS DATE FROM ipc_argentina")
+    last_date = latest.iloc[0]["DATE"]
+    if pd.isna(last_date):
+        raise RuntimeError("IPC table is empty; an initial historical load is required")
+    period = (pd.Timestamp(last_date) + pd.offsets.MonthBegin()).date()
+    current_month = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date().replace(day=1)
+    if period >= current_month:
+        LOGGER.info("IPC is up to date through the last completed month")
+        return
+    ipc = fetch_ipc(period)
+    if ipc.empty:
+        return
 
     db = DoltDBManager()
-
     try:
         db.connect()
-
-        ipc = fetch_ipc(last_periods=last_periods)
         upsert_ipc(db, ipc)
-
         db.dolt_add("ipc_argentina")
-        result = db.dolt_commit(
-            "Update Argentina IPC data - "
-            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-        )
-
+        result = db.dolt_commit(f"Update Argentina IPC data - {period:%Y-%m}")
         LOGGER.info("Dolt commit result: %s", result)
-
     finally:
         db.disconnect()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(levelname)s:%(name)s:%(message)s",
-    )
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
     main()

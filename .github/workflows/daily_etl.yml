@@ -236,6 +236,42 @@ jobs:
             exit "$status"
           }
 
+      - name: ETL - Argentina wages
+        id: etl_wages
+        continue-on-error: true
+        run: |
+          python etl/populate_salarios_arg.py || {
+            status=$?
+            echo "Wages ETL failed; discarding its uncommitted changes."
+            cd macroeconomia
+            dolt reset --hard HEAD
+            exit "$status"
+          }
+
+      - name: ETL - Argentina basic baskets
+        id: etl_basic_baskets
+        continue-on-error: true
+        run: |
+          python etl/populate_basic_baskets_arg.py || {
+            status=$?
+            echo "Basic baskets ETL failed; discarding its uncommitted changes."
+            cd macroeconomia
+            dolt reset --hard HEAD
+            exit "$status"
+          }
+
+      - name: ETL - Argentina poverty
+        id: etl_poverty
+        continue-on-error: true
+        run: |
+          python etl/populate_poverty_arg.py || {
+            status=$?
+            echo "Poverty ETL failed; discarding its uncommitted changes."
+            cd macroeconomia
+            dolt reset --hard HEAD
+            exit "$status"
+          }
+
       - name: ETL - Argentina EMAE
         id: etl_emae
         continue-on-error: true
@@ -336,6 +372,9 @@ jobs:
             echo "| --- | --- |"
             echo "| FX and UVA | ${{ steps.etl_fx_uva.outcome }} |"
             echo "| IPC | ${{ steps.etl_ipc.outcome }} |"
+            echo "| Wages | ${{ steps.etl_wages.outcome }} |"
+            echo "| Basic baskets | ${{ steps.etl_basic_baskets.outcome }} |"
+            echo "| Poverty | ${{ steps.etl_poverty.outcome }} |"
             echo "| EMAE | ${{ steps.etl_emae.outcome }} |"
             echo "| Quarterly GDP | ${{ steps.etl_pbi.outcome }} |"
             echo "| Trade | ${{ steps.etl_trade.outcome }} |"
@@ -351,6 +390,9 @@ jobs:
           outcomes=(
             "${{ steps.etl_fx_uva.outcome }}"
             "${{ steps.etl_ipc.outcome }}"
+            "${{ steps.etl_wages.outcome }}"
+            "${{ steps.etl_basic_baskets.outcome }}"
+            "${{ steps.etl_poverty.outcome }}"
             "${{ steps.etl_emae.outcome }}"
             "${{ steps.etl_pbi.outcome }}"
             "${{ steps.etl_trade.outcome }}"

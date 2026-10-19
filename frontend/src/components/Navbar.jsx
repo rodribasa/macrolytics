@@ -30,6 +30,10 @@ const links = [
     to: '/financial-sector',
   },
   {
+    label: 'Social',
+    to: '/social',
+  },
+  {
     label: 'Análisis UVA',
     to: '/uvaAnalysis',
   },

@@ -43,4 +43,22 @@ export const ECONOMIC_DATASETS = [
     to: '/tradeBalance',
     messagePattern: /foreign trade/i,
   },
+  {
+    id: 'wages',
+    label: 'Índice de salarios',
+    to: '/inflation',
+    messagePattern: /wage indices/i,
+  },
+  {
+    id: 'basic_baskets',
+    label: 'Canastas básicas',
+    to: '/social',
+    messagePattern: /basic baskets/i,
+  },
+  {
+    id: 'poverty',
+    label: 'Pobreza e indigencia',
+    to: '/social',
+    messagePattern: /poverty indicators/i,
+  },
 ]

@@ -1,7 +1,7 @@
 Secciones
 ## home
-Últimas Novedades
-Próximos indicadores
+ - [x] Últimas novedades
+ - [x] Próximos indicadores
 
 ## Sector financiero
  - [x] Reservas del BCRA
@@ -23,18 +23,20 @@ Próximos indicadores
  - [ ] Índice de confianza al gobierno
 
 ## Precios
- - variacion acumulada en el año
- - IPP o mayorista
- - Precios internacionales o Terminos de intercambio?
- - break even de inflacion o expectativas de inflacion
+ - [ ] Variación acumulada en el año
+ - [ ] IPP o mayorista
+ - [ ] Precios internacionales o términos de intercambio
+ - [ ] Break even de inflación o expectativas de inflación
+ - [x] Salario nominal, salario real y poder de compra frente a vivienda y servicios
+ - [x] Canasta básica alimentaria y canasta básica total
 
 
 ## Sector fiscal
-  - deflatarlas por ipc o por terminos constantes
-  - cuentas como porcentaje del pib
-  - stock de deuda
-  - rollover de deuda en pesos: valor efectivo sobre vencimientos
-  - Riesgo país
+  - [ ] Deflactar las cuentas por IPC o expresarlas en términos constantes
+  - [x] Resultado primario y financiero como porcentaje del PBI
+  - [ ] Stock de deuda
+  - [ ] Rollover de deuda en pesos: valor efectivo sobre vencimientos
+  - [ ] Riesgo país
     - en bps 
     - calificacion de moodys etc
 
@@ -46,8 +48,8 @@ Próximos indicadores
   - que twittee 
 
 ## Actividad
- - PBI
- - Ingreso disponible
+ - [x] PBI
+ - [ ] Ingreso disponible
  - [ ] Desempleo y mercado de trabajo (EPH): tasa de desocupación, actividad, empleo, subocupación e informalidad; incluir aperturas por sexo, edad y región. Frecuencia trimestral. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-31-58)
  - utilizacion de capacidad instalada
 
@@ -57,11 +59,11 @@ Próximos indicadores
  - [ ] Ventas en centros de compras: precios constantes, variación interanual, desestacionalizada mensual y tendencia-ciclo. Fuente: [INDEC](https://www.indec.gob.ar/)
  - [ ] Ventas de electrodomésticos y artículos para el hogar: facturación trimestral a precios corrientes, variación interanual y detalle por rubro. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-3-1-37)
 
-## Indicadores sociales
+## Social
 ### Prioridad alta
- - [ ] Pobreza e indigencia: porcentaje de personas y hogares, brecha de pobreza y apertura regional. Frecuencia semestral. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-46-152)
+ - [x] Pobreza e indigencia: porcentaje de personas y hogares, brecha de pobreza y apertura regional. Frecuencia semestral. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-46-152)
  - [ ] Distribución del ingreso: coeficiente de Gini, ingreso medio y mediano per cápita, deciles y brecha entre extremos. Frecuencia trimestral. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-31-60)
- - [ ] Canasta básica alimentaria y canasta básica total: valores mensuales, variaciones e ingresos necesarios para no ser indigente o pobre. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel3-Tema-4-43)
+ - [x] Canasta básica alimentaria y canasta básica total: valores mensuales, variaciones e ingresos necesarios para no ser indigente o pobre. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel3-Tema-4-43)
  - [ ] Indicadores socioeconómicos de la EPH: composición de los hogares, cobertura de salud, educación y características habitacionales. Frecuencia trimestral. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-31-59)
  - [ ] Necesidades básicas insatisfechas (NBI): hogares y personas, apertura provincial y por componente. Frecuencia censal. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-47-156)
  - [ ] Canasta de crianza: costo de bienes y servicios más costo del tiempo de cuidado, por tramo de edad. Frecuencia mensual. Fuente: [INDEC](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-43-173)
@@ -73,10 +75,10 @@ Próximos indicadores
 
 
 ## Graficos de salario real
-  A Salario real
-  B ipc 
-  C agua electricidad energía y vivienda (componente ipc)
-  A/b vs a/c
+ - [x] A: índice de salario nominal
+ - [x] B: IPC nivel general
+ - [x] C: vivienda, agua, electricidad, gas y combustibles
+ - [x] A/B como salario real y A/C como aproximación de salario disponible
   
   Los populistas subsidian c
 

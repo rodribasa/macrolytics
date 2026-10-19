@@ -35,6 +35,11 @@ GitHub Pages.
 │ Ministerio de Economía / ONP                                │
 │   └─ Monthly AIF fiscal-account Excel workbooks             │
 │                                                              │
+│ INDEC direct downloads                                      │
+│   ├─ Monthly wage indices                                   │
+│   ├─ Poverty and indigence workbooks                         │
+│   └─ Basic food and total basket workbook                    │
+│                                                              │
 │ BCRA                                                        │
 │   └─ CER historical XLS files                               │
 └──────────────────────────────────────────────────────────────┘
@@ -50,6 +55,9 @@ GitHub Pages.
 │                                                              │
 │ Monthly macro datasets                                      │
 │   populate_ipc_arg.py                                       │
+│   populate_salarios_arg.py                                  │
+│   populate_poverty_arg.py                                   │
+│   populate_basic_baskets_arg.py                             │
 │   populate_emae_arg.py                                      │
 │   populate_pbi_arg.py                                       │
 │   populate_trade_arg.py                                     │
@@ -82,6 +90,10 @@ GitHub Pages.
 ├──────────────────────────────────────────────────────────────┤
 │ fx_rate                                                     │
 │ ipc_argentina                                               │
+│ salarios_argentina                                          │
+│ pobreza_argentina                                           │
+│ pobreza_regional_argentina                                  │
+│ canastas_basicas_argentina                                  │
 │ emae                                                        │
 │ pbi_argentina_precios_2004                                  │
 │ pbi_argentina_precios_corrientes                            │

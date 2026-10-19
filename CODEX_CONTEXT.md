@@ -84,13 +84,55 @@ etl/populate_ipc_arg.py
 
 Source:
 
-Datos Argentina API / INDEC
+INDEC's fixed `serie_ipc_divisiones.csv` URL (Latin-1, semicolon separator,
+comma decimal separator). Each run queries `MAX(fecha)` on DoltHub
+(`rbasa/macroeconomia`, `main`) and loads only the following month into local Dolt.
+If that month is current or future in Argentina, it skips INDEC entirely.
+The CSV is filtered by `Region = Nacional` and `Periodo = YYYYMM`; official codes
+map its 18 index levels to database columns. There is no dated Excel lookup.
+An absent month or file is a successful no-op. Incomplete or duplicate series,
+invalid CSV data and other HTTP errors fail before writing. An empty source table
+requires an initial historical load. `IPC_LAST_PERIODS` is no longer used.
+Running locally does not publish the resulting Dolt commit.
 
-The API is queried with multiple series IDs simultaneously and `last=5`.
-This currently returns data through June 2026.
+### Argentina wages
 
-Do not assume the single-series endpoint response has the same freshness:
-we observed inconsistent behavior when querying the IPC general index alone.
+Table:
+
+`salarios_argentina`
+
+ETL:
+
+`etl/populate_salarios_arg.py`
+
+Source:
+
+Official INDEC wage-index CSV, with October 2016 = 100. The ETL stores the
+five published nominal indices. Real-wage series are derived in the frontend
+against `ipc_argentina`, using December 2016 as a common comparison base.
+
+### Social
+
+Tables:
+
+- `pobreza_argentina`
+- `pobreza_regional_argentina`
+- `canastas_basicas_argentina`
+
+ETLs:
+
+- `etl/populate_poverty_arg.py`
+- `etl/populate_basic_baskets_arg.py`
+
+Sources:
+
+Direct official INDEC workbooks. Poverty data are semiannual and cover the
+31 EPH urban agglomerations from the second semester of 2016. Basic baskets
+are monthly for Greater Buenos Aires from April 2016.
+
+- Poverty: `https://www.indec.gob.ar/ftp/cuadros/sociedad/cuadros_informe_pobreza_MM_YY.xls`
+  (March and September releases; `POVERTY_WORKBOOK_URL` can override it).
+- Basic baskets: `https://www.indec.gob.ar/ftp/cuadros/sociedad/serie_cba_cbt.xls`.
 
 ### EMAE
 

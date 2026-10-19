@@ -13,6 +13,7 @@ import UvaAnalysis from './pages/UvaAnalysis.jsx'
 import FiscalBalance from './pages/FiscalBalance.jsx'
 import Expectations from './pages/Expectations.jsx'
 import FinancialSector from './pages/FinancialSector.jsx'
+import Social from './pages/Social.jsx'
 
 function App() {
   return (
@@ -53,6 +54,10 @@ function App() {
         <Route
           path="financial-sector"
           element={<FinancialSector />}
+        />
+        <Route
+          path="social"
+          element={<Social />}
         />
       </Route>
     </Routes>

@@ -19,10 +19,12 @@ import {
   formatNumber,
   formatPercentage,
   formatPeriod,
+  formatQuarter,
 } from '../utils/formatters.js'
 
 import {
   createBarTrace,
+  createLineTrace,
   createPieTrace,
 } from '../utils/charts.js'
 
@@ -31,6 +33,14 @@ const FISCAL_QUERY = `
   SELECT *
   FROM fiscal_argentina
   ORDER BY period ASC
+`
+
+
+const PBI_CURRENT_QUERY = `
+  SELECT periodo AS period, pib
+  FROM pbi_argentina_precios_corrientes
+  WHERE pib IS NOT NULL
+  ORDER BY periodo ASC
 `
 
 
@@ -287,8 +297,123 @@ function formatMoney(value) {
 }
 
 
+function monthNumber(period) {
+  const [year, month] = period
+    .slice(0, 7)
+    .split('-')
+    .map(Number)
+
+  return year * 12 + month - 1
+}
+
+
+function shiftPeriodMonths(period, months) {
+  const [year, month] = period
+    .slice(0, 7)
+    .split('-')
+    .map(Number)
+
+  const shifted = new Date(
+    Date.UTC(year, month - 1 + months, 1),
+  )
+
+  return shifted.toISOString().slice(0, 10)
+}
+
+
+function trailingFourQuarterGdp(rows) {
+  const validRows = rows.filter(
+    (row) => Number.isFinite(row.pib) && row.pib > 0,
+  )
+
+  return validRows.flatMap((row, index) => {
+    if (index < 3) {
+      return []
+    }
+
+    const quarters = validRows.slice(index - 3, index + 1)
+
+    if (
+      monthNumber(quarters.at(-1).period) -
+      monthNumber(quarters[0].period) !== 9
+    ) {
+      return []
+    }
+
+    return [{
+      period: shiftPeriodMonths(row.period, 2),
+      value: quarters.reduce(
+        (total, quarter) => total + quarter.pib,
+        0,
+      ) / quarters.length,
+      firstPeriod: quarters[0].period,
+      lastPeriod: row.period,
+    }]
+  })
+}
+
+
+function rollingTwelveMonthGdpShare(
+  rows,
+  valueKey,
+  gdpSeries,
+) {
+  if (!gdpSeries.length) {
+    return []
+  }
+
+  let gdpIndex = 0
+
+  return rows.flatMap((row, index) => {
+    if (index < 11) {
+      return []
+    }
+
+    const window = rows.slice(index - 11, index + 1)
+
+    if (
+      monthNumber(row.period) -
+      monthNumber(window[0].period) !== 11 ||
+      window.some(
+        (item) => !Number.isFinite(item[valueKey]),
+      )
+    ) {
+      return []
+    }
+
+    while (
+      gdpIndex + 1 < gdpSeries.length &&
+      gdpSeries[gdpIndex + 1].period <= row.period
+    ) {
+      gdpIndex += 1
+    }
+
+    const annualGdp = gdpSeries[gdpIndex]
+
+    if (
+      annualGdp.period > row.period ||
+      !Number.isFinite(annualGdp.value) ||
+      annualGdp.value <= 0
+    ) {
+      return []
+    }
+
+    const accumulatedResult = window.reduce(
+      (total, item) => total + item[valueKey],
+      0,
+    )
+
+    return [{
+      period: row.period,
+      value: accumulatedResult / annualGdp.value * 100,
+    }]
+  })
+}
+
+
 function FiscalBalance() {
   const [rows, setRows] = useState([])
+  const [pbiRows, setPbiRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
@@ -300,13 +425,14 @@ function FiscalBalance() {
         setLoading(true)
         setError(null)
 
-        const result = await fetchDolt(
-          FISCAL_QUERY,
-        )
+        const [result, pbiResult] = await Promise.all([
+          fetchDolt(FISCAL_QUERY),
+          fetchDolt(PBI_CURRENT_QUERY),
+        ])
 
-        if (!result.length) {
+        if (!result.length || !pbiResult.length) {
           throw new Error(
-            'No hay datos fiscales disponibles',
+            'No hay datos fiscales o de PIB disponibles',
           )
         }
 
@@ -314,6 +440,12 @@ function FiscalBalance() {
           setRows(
             normalizeNumericRows(
               result,
+              ['period'],
+            ),
+          )
+          setPbiRows(
+            normalizeNumericRows(
+              pbiResult,
               ['period'],
             ),
           )
@@ -520,6 +652,9 @@ function FiscalBalance() {
         },
       )
 
+    const annualGdpSeries = trailingFourQuarterGdp(pbiRows)
+    const latestAnnualGdp = annualGdpSeries.at(-1)
+
     return {
       latestRow,
       latestTaxPeriod:
@@ -583,6 +718,22 @@ function FiscalBalance() {
       ivaAnnual:
         ivaSeries.annual,
 
+      latestAnnualGdp,
+
+      financialResultGdpShare:
+        rollingTwelveMonthGdpShare(
+          rows,
+          'resultado_financiero',
+          annualGdpSeries,
+        ),
+
+      primaryResultGdpShare:
+        rollingTwelveMonthGdpShare(
+          rows,
+          'resultado_primario',
+          annualGdpSeries,
+        ),
+
       expenseComposition:
         getComposition(
           expenseYtdRows,
@@ -607,7 +758,7 @@ function FiscalBalance() {
           taxComposition,
         ),
     }
-  }, [rows])
+  }, [pbiRows, rows])
 
 
   if (loading) {
@@ -783,7 +934,65 @@ function FiscalBalance() {
         <p className="last-updated">
           Expresado en millones de ARS corrientes. Ingresos y gastos consolidados antes de operaciones figurativas del Sector Público Nacional.
         </p>
-        <ChartCard title="Evolución del resultado financiero">
+
+        <ChartCard
+          title="Resultados fiscales acumulados en 12 meses como porcentaje del PIB"
+          subtitle={`Resultado móvil de 12 meses sobre el promedio del PIB nominal anualizado de cuatro trimestres. Último denominador: ${formatQuarter(analysis.latestAnnualGdp?.firstPeriod)}–${formatQuarter(analysis.latestAnnualGdp?.lastPeriod)}.`}
+        >
+          <p className="chart-description">
+            Cada punto suma los resultados fiscales de los últimos 12 meses y
+            los divide por el promedio del PIB a precios corrientes de los
+            últimos cuatro trimestres. El INDEC publica los niveles trimestrales
+            anualizados: por eso se promedian, no se suman. El denominador se
+            actualiza al cierre de cada trimestre. La escala está en puntos
+            porcentuales: 0,50 equivale a 0,5% del PIB.
+          </p>
+          <PlotlyChart
+            data={[
+              createLineTrace(
+                analysis.primaryResultGdpShare,
+                'Resultado primario — 12 meses',
+                {
+                  mode: 'lines+markers',
+                },
+              ),
+              createLineTrace(
+                analysis.financialResultGdpShare,
+                'Resultado financiero — 12 meses',
+                {
+                  mode: 'lines+markers',
+                },
+              ),
+            ]}
+            layout={{
+              xaxis: {
+                title: 'Período',
+              },
+              yaxis: {
+                title: 'Porcentaje del PIB nominal',
+                tickformat: '.2f',
+                ticksuffix: '%',
+              },
+              shapes: [{
+                type: 'line',
+                xref: 'paper',
+                x0: 0,
+                x1: 1,
+                y0: 0,
+                y1: 0,
+                line: {
+                  color: '#718096',
+                  width: 1,
+                },
+              }],
+            }}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title="Evolución del resultado financiero"
+          subtitle="Valores nominales mensuales, en millones de ARS corrientes."
+        >
           <PlotlyChart
             data={[
               createBarTrace(

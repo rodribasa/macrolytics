@@ -9,6 +9,8 @@ import ChartCard from '../components/ChartCard.jsx'
 import PlotlyChart from '../components/PlotlyChart.jsx'
 import StatCard from '../components/StatCard.jsx'
 import VariationCharts from '../components/VariationChart.jsx'
+import Wages from '../components/Wages.jsx'
+import BasicBaskets from '../components/BasicBaskets.jsx'
 
 import {
   calculateLatestVariations,
@@ -361,6 +363,9 @@ function Inflation() {
           annualData={analysis.aggregates.annual}
           xAxisTitle="Serie"
         />
+
+        <Wages ipcRows={rows} />
+        <BasicBaskets />
       </main>
     </>
   )

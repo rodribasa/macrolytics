@@ -96,7 +96,7 @@ def upsert_emae(db: DoltDBManager, emae: pd.DataFrame) -> None:
     columns = ["periodo", *value_columns]
     placeholders = ", ".join(["%s"] * len(columns))
     updates = ", ".join(
-        f"{column}=VALUES({column})"
+        f"{column}=COALESCE(VALUES({column}), {column})"
         for column in value_columns
     )
 
@@ -106,8 +106,9 @@ def upsert_emae(db: DoltDBManager, emae: pd.DataFrame) -> None:
         f"ON DUPLICATE KEY UPDATE {updates}"
     )
 
-    for row in emae.itertuples(index=False, name=None):
-        db.query(sql, row)
+    for row in emae[columns].itertuples(index=False, name=None):
+        values = tuple(None if pd.isna(value) else value for value in row)
+        db.query(sql, values)
 
 
 def main() -> None:

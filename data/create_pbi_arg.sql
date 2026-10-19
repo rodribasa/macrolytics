@@ -1,0 +1,102 @@
+-- Quarterly national accounts published by INDEC.
+-- Each table has a single valuation basis. Levels are millions of pesos;
+-- missing published observations remain NULL.
+
+CREATE TABLE IF NOT EXISTS pbi_argentina_precios_2004 (
+  periodo DATE PRIMARY KEY,
+  agricultura_ganaderia_caza_silvicultura DECIMAL(30,6),
+  pesca DECIMAL(30,6),
+  explotacion_minas_canteras DECIMAL(30,6),
+  industria_manufacturera DECIMAL(30,6),
+  electricidad_gas_agua DECIMAL(30,6),
+  construccion DECIMAL(30,6),
+  comercio_mayorista_minorista_reparaciones DECIMAL(30,6),
+  hoteles_restaurantes DECIMAL(30,6),
+  transporte_almacenamiento_comunicaciones DECIMAL(30,6),
+  intermediacion_financiera DECIMAL(30,6),
+  actividades_inmobiliarias_empresariales_alquiler DECIMAL(30,6),
+  administracion_publica_defensa_seguridad_social DECIMAL(30,6),
+  ensenanza DECIMAL(30,6),
+  servicios_sociales_salud DECIMAL(30,6),
+  otras_actividades_servicios_comunitarios DECIMAL(30,6),
+  hogares_servicio_domestico DECIMAL(30,6),
+  sectores_productores_bienes DECIMAL(30,6),
+  sectores_productores_servicios DECIMAL(30,6),
+  valor_agregado_bruto_precios_basicos DECIMAL(30,6),
+  impuesto_valor_agregado DECIMAL(30,6),
+  derechos_importacion DECIMAL(30,6),
+  impuestos_productos_netos_subsidios DECIMAL(30,6),
+  pib DECIMAL(30,6),
+  pib_desestacionalizado DECIMAL(30,6)
+);
+
+CREATE TABLE IF NOT EXISTS pbi_argentina_precios_corrientes (
+  periodo DATE PRIMARY KEY,
+  agricultura_ganaderia_caza_silvicultura DECIMAL(30,6),
+  pesca DECIMAL(30,6),
+  explotacion_minas_canteras DECIMAL(30,6),
+  industria_manufacturera DECIMAL(30,6),
+  electricidad_gas_agua DECIMAL(30,6),
+  construccion DECIMAL(30,6),
+  comercio_mayorista_minorista_reparaciones DECIMAL(30,6),
+  hoteles_restaurantes DECIMAL(30,6),
+  transporte_almacenamiento_comunicaciones DECIMAL(30,6),
+  intermediacion_financiera DECIMAL(30,6),
+  actividades_inmobiliarias_empresariales_alquiler DECIMAL(30,6),
+  administracion_publica_defensa_seguridad_social DECIMAL(30,6),
+  ensenanza DECIMAL(30,6),
+  servicios_sociales_salud DECIMAL(30,6),
+  otras_actividades_servicios_comunitarios DECIMAL(30,6),
+  hogares_servicio_domestico DECIMAL(30,6),
+  sectores_productores_bienes DECIMAL(30,6),
+  sectores_productores_servicios DECIMAL(30,6),
+  valor_agregado_bruto_precios_basicos DECIMAL(30,6),
+  impuesto_valor_agregado DECIMAL(30,6),
+  derechos_importacion DECIMAL(30,6),
+  impuestos_productos_netos_subsidios DECIMAL(30,6),
+  pib DECIMAL(30,6)
+);
+
+CREATE TABLE IF NOT EXISTS pbi_demanda_argentina_precios_2004 (
+  periodo DATE PRIMARY KEY,
+  pib DECIMAL(30,6),
+  importaciones DECIMAL(30,6),
+  oferta_global DECIMAL(30,6),
+  exportaciones DECIMAL(30,6),
+  formacion_bruta_capital_fijo DECIMAL(30,6),
+  consumo_privado DECIMAL(30,6),
+  consumo_publico DECIMAL(30,6),
+  variacion_existencias DECIMAL(30,6),
+  discrepancia_estadistica DECIMAL(30,6),
+  demanda_global DECIMAL(30,6),
+  ibif_construccion DECIMAL(30,6),
+  ibif_equipo_durable_produccion DECIMAL(30,6),
+  ibif_equipo_durable_nacional DECIMAL(30,6),
+  ibif_equipo_durable_importado DECIMAL(30,6),
+  ibif_otros_activos_fijos DECIMAL(30,6),
+  pib_desestacionalizado DECIMAL(30,6),
+  importaciones_desestacionalizadas DECIMAL(30,6),
+  exportaciones_desestacionalizadas DECIMAL(30,6),
+  formacion_bruta_capital_fijo_desestacionalizada DECIMAL(30,6),
+  consumo_privado_desestacionalizado DECIMAL(30,6),
+  consumo_publico_desestacionalizado DECIMAL(30,6)
+);
+
+CREATE TABLE IF NOT EXISTS pbi_demanda_argentina_precios_corrientes (
+  periodo DATE PRIMARY KEY,
+  pib DECIMAL(30,6),
+  importaciones DECIMAL(30,6),
+  oferta_global DECIMAL(30,6),
+  exportaciones DECIMAL(30,6),
+  formacion_bruta_capital_fijo DECIMAL(30,6),
+  consumo_privado DECIMAL(30,6),
+  consumo_publico DECIMAL(30,6),
+  variacion_existencias DECIMAL(30,6),
+  discrepancia_estadistica DECIMAL(30,6),
+  demanda_global DECIMAL(30,6),
+  ibif_construccion DECIMAL(30,6),
+  ibif_equipo_durable_produccion DECIMAL(30,6),
+  ibif_equipo_durable_nacional DECIMAL(30,6),
+  ibif_equipo_durable_importado DECIMAL(30,6),
+  ibif_otros_activos_fijos DECIMAL(30,6)
+);

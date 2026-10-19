@@ -68,13 +68,14 @@ export function createLineTrace(
     xKey = 'period',
     yKey = 'value',
     mode = 'lines+markers',
+    yAxis,
   } = {},
 ) {
   const filteredValues = values.filter(
     (item) => Number.isFinite(item[yKey]),
   )
 
-  return {
+  const trace = {
     x: filteredValues.map(
       (item) => item[xKey],
     ),
@@ -85,4 +86,10 @@ export function createLineTrace(
     mode,
     name,
   }
+
+  if (yAxis) {
+    trace.yaxis = yAxis
+  }
+
+  return trace
 }
