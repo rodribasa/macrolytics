@@ -1,3 +1,5 @@
+# Disabled: the React frontend is published by ../workflows/publish_pages.yml.
+# Kept outside workflows/ so GitHub Actions does not run this legacy publisher.
 name: Publish Analysis to GitHub Pages
 
 on:
