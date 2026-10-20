@@ -6,6 +6,8 @@ their fixed official identifiers: international reserves (1), reserve changes
 from currency purchases (78), M2 (109), private-bank BADLAR TNA (7), and
 private-bank TAMAR TNA (44).
 
+The destination tables must already exist; schema changes are managed separately.
+
 Monthly BCRA balance data comes from the official din1_ser.txt dataset. Its
 source values are thousands of ARS and are converted here to millions of ARS.
 """
@@ -105,95 +107,83 @@ MONTHLY_BALANCE_SERIES = {
     "base_monetaria_millones_ars": 114,
 }
 
-TABLE_SCHEMAS = {
-    TABLE_NAME: f"""
-        CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
-          periodo DATE PRIMARY KEY,
-          reservas_internacionales_millones_usd DECIMAL(20,4),
-          activos_reserva_millones_usd DECIMAL(20,4),
-          compras_divisas_millones_usd DECIMAL(20,4),
-          repo_externo_millones_usd DECIMAL(20,4),
-          asignaciones_deg_2009_millones_usd DECIMAL(20,4),
-          m2_millones_ars DECIMAL(20,4),
-          base_monetaria_millones_ars DECIMAL(20,4),
-          cuentas_corrientes_entidades_bcra_millones_ars DECIMAL(20,4),
-          pases_pasivos_bcra_millones_ars DECIMAL(20,4),
-          leliq_notalq_millones_ars DECIMAL(20,4),
-          tenencias_lefi_entidades_millones_ars DECIMAL(20,4),
-          creditos_sector_privado_millones_ars DECIMAL(20,4),
-          creditos_sector_privado_millones_usd DECIMAL(20,4),
-          depositos_sector_privado_millones_usd DECIMAL(20,4),
-          badlar_bancos_privados_tna DECIMAL(12,6),
-          tamar_bancos_privados_tna DECIMAL(12,6),
-          reservas_netas_liquidez_millones_usd DECIMAL(20,4),
-          drenajes_netos_corto_plazo_millones_usd DECIMAL(20,4),
-          morosidad_sector_privado_porcentaje DECIMAL(12,6),
-          morosidad_empresas_porcentaje DECIMAL(12,6),
-          morosidad_familias_porcentaje DECIMAL(12,6)
-        )
-    """,
-    BALANCE_TABLE_NAME: f"""
-        CREATE TABLE IF NOT EXISTS {BALANCE_TABLE_NAME} (
-          periodo DATE PRIMARY KEY,
-          activos_externos_netos_millones_ars DECIMAL(20,4),
-          oro_divisas_netos_millones_ars DECIMAL(20,4),
-          aportes_organismos_internacionales_millones_ars DECIMAL(20,4),
-          obligaciones_organismos_internacionales_millones_ars DECIMAL(20,4),
-          activos_sector_oficial_millones_ars DECIMAL(20,4),
-          activos_gobierno_nacional_millones_ars DECIMAL(20,4),
-          adelantos_transitorios_millones_ars DECIMAL(20,4),
-          titulos_publicos_millones_ars DECIMAL(20,4),
-          creditos_entidades_financieras_millones_ars DECIMAL(20,4),
-          fuentes_absorcion_millones_ars DECIMAL(20,4),
-          depositos_totales_bcra_millones_ars DECIMAL(20,4),
-          depositos_oficiales_bcra_millones_ars DECIMAL(20,4),
-          depositos_gobierno_nacional_millones_ars DECIMAL(20,4),
-          depositos_oficiales_moneda_extranjera_millones_ars DECIMAL(20,4),
-          otras_obligaciones_millones_ars DECIMAL(20,4),
-          depositos_entidades_moneda_extranjera_millones_ars DECIMAL(20,4),
-          titulos_emitidos_bcra_millones_ars DECIMAL(20,4),
-          cuentas_varias_netas_millones_ars DECIMAL(20,4),
-          base_monetaria_millones_ars DECIMAL(20,4)
-        )
-    """,
+TABLE_COLUMNS = {
+    TABLE_NAME: {
+        "periodo": "date",
+        **{
+            column: "decimal(12,6)" if column.endswith("_tna") else "decimal(20,4)"
+            for column in FINANCIAL_SERIES
+        },
+        **{
+            column: sql_type.lower()
+            for column, sql_type in SUPPLEMENTAL_COLUMNS.items()
+        },
+    },
+    BALANCE_TABLE_NAME: {
+        "periodo": "date",
+        **{column: "decimal(20,4)" for column in MONTHLY_BALANCE_SERIES},
+    },
 }
 
 
-def ensure_tables(db: DoltDBManager) -> None:
-    """Create the ETL-owned tables before querying or storing data."""
-    for schema in TABLE_SCHEMAS.values():
-        db.query(schema)
+def validate_schema(db: DoltDBManager) -> None:
+    """Check the existing schema without creating or modifying any table."""
+    available = {
+        next(iter(row.values())) for row in db.query("SHOW TABLES")
+    }
+    errors = []
+    for table, expected in TABLE_COLUMNS.items():
+        if table not in available:
+            errors.append(f"{table}: table is missing")
+            continue
+        columns = {
+            row["Field"]: row for row in db.query(f"SHOW COLUMNS FROM {table}")
+        }
+        missing = expected.keys() - columns.keys()
+        if missing:
+            errors.append(f"{table}: missing columns: {', '.join(sorted(missing))}")
+        primary_key = [name for name, row in columns.items() if row["Key"] == "PRI"]
+        if primary_key != ["periodo"]:
+            errors.append(f"{table}: primary key must be periodo only")
+        for name, sql_type in expected.items():
+            if name not in columns:
+                continue
+            column = columns[name]
+            if column["Type"].lower().replace(" ", "") != sql_type:
+                errors.append(f"{table}.{name}: expected {sql_type}, got {column['Type']}")
+            if name != "periodo" and column["Null"] != "YES":
+                errors.append(f"{table}.{name}: must allow missing observations (NULL)")
+        for name in columns.keys() - expected.keys():
+            column = columns[name]
+            if (
+                column["Null"] == "NO"
+                and column["Default"] is None
+                and not column["Extra"]
+            ):
+                errors.append(f"{table}.{name}: required column has no ETL mapping or default")
+    if errors:
+        raise ValueError(
+            "Financial-sector schema is incompatible; no data was written. "
+            "Apply a reviewed schema migration separately. " + "; ".join(errors)
+        )
 
 
-def ensure_financial_columns(db: DoltDBManager) -> None:
-    """Add columns introduced after the table was first created."""
-    existing = {
-        row["Field"]
-        for row in db.query(f"SHOW COLUMNS FROM {TABLE_NAME}")
-    }
-    column_types = {
-        **{
-            column: (
-                "DECIMAL(12,6)"
-                if column.endswith("_tna")
-                else "DECIMAL(20,4)"
-            )
-            for column in FINANCIAL_SERIES
-        },
-        **SUPPLEMENTAL_COLUMNS,
-    }
-    for column, sql_type in column_types.items():
-        if column not in existing:
-            db.query(
-                f"ALTER TABLE {TABLE_NAME} ADD COLUMN {column} {sql_type}"
-            )
+def require_clean_database(db: DoltDBManager) -> None:
+    """Keep pending merges and other uncommitted work out of this ETL commit."""
+    merging = db.query("SELECT is_merging FROM dolt_merge_status")
+    if any(row["is_merging"] for row in merging):
+        raise RuntimeError("Dolt has a pending merge; resolve it before running the ETL")
+    changes = db.query("SELECT table_name, status FROM dolt_status")
+    if changes:
+        tables = ", ".join(sorted({row["table_name"] for row in changes}))
+        raise RuntimeError(f"Dolt has uncommitted changes in {tables}; leave a clean database first")
 
 
 def parse_localized_decimal(value: object) -> Decimal:
     """Parse Spanish or English thousands/decimal separators."""
     text = str(value).strip().replace(" ", "")
     if not text:
-        return Decimal("0")
+        raise ValueError("An empty source value is not a published zero")
     if "," in text and "." in text:
         if text.rfind(",") > text.rfind("."):
             text = text.replace(".", "").replace(",", ".")
@@ -242,7 +232,12 @@ def fetch_series(
             if item.get("valor") is None:
                 continue
             period = datetime.strptime(item["fecha"], "%Y-%m-%d").date()
-            observations[period] = Decimal(str(item["valor"]))
+            if not start_date <= period <= end_date:
+                raise ValueError(f"BCRA series {series_id} returned an out-of-range date: {period}")
+            value = Decimal(str(item["valor"]))
+            if period in observations and observations[period] != value:
+                raise ValueError(f"BCRA series {series_id} has conflicting values for {period}")
+            observations[period] = value
 
         count = (
             payload.get("metadata", {})
@@ -524,7 +519,9 @@ def _credit_quality_column_indexes(sheet) -> dict[str, int | None]:
                 group_starts.setdefault("households", column)
             elif "empresas" in label or "companies" in label:
                 group_starts.setdefault("companies", column)
-            elif label in {"sistema", "system"}:
+            if label in {
+                "sistema", "system", "total sector privado", "total private sector",
+            }:
                 direct_columns.setdefault("private", column)
 
             if label in {"familias", "households"}:
@@ -689,7 +686,7 @@ def upsert_financial_sector(db: DoltDBManager, rows: list[dict]) -> None:
     columns = ["periodo", *value_columns]
     placeholders = ", ".join(["%s"] * len(columns))
     updates = ", ".join(
-        f"{column}=VALUES({column})" for column in value_columns
+        f"{column}=COALESCE(VALUES({column}), {column})" for column in value_columns
     )
     sql = (
         f"INSERT INTO {TABLE_NAME} ({', '.join(columns)}) "
@@ -712,7 +709,7 @@ def upsert_monthly_balance(db: DoltDBManager, rows: list[dict]) -> None:
     columns = ["periodo", *value_columns]
     placeholders = ", ".join(["%s"] * len(columns))
     updates = ", ".join(
-        f"{column}=VALUES({column})" for column in value_columns
+        f"{column}=COALESCE(VALUES({column}), {column})" for column in value_columns
     )
     sql = (
         f"INSERT INTO {BALANCE_TABLE_NAME} ({', '.join(columns)}) "
@@ -740,7 +737,7 @@ def upsert_supplemental_rows(
     columns = ["periodo", *value_columns]
     placeholders = ", ".join(["%s"] * len(columns))
     updates = ", ".join(
-        f"{column}=VALUES({column})" for column in value_columns
+        f"{column}=COALESCE(VALUES({column}), {column})" for column in value_columns
     )
     sql = (
         f"INSERT INTO {TABLE_NAME} ({', '.join(columns)}) "
@@ -753,57 +750,94 @@ def upsert_supplemental_rows(
     LOGGER.info("Stored %s %s periods", len(rows), label)
 
 
+def validate_rows(rows: list[dict], columns: dict[str, str], label: str) -> None:
+    """Reject duplicate keys and invalid values before any write starts."""
+    periods = set()
+    for row in rows:
+        period = row.get("periodo")
+        if type(period) is not date or period in periods:
+            raise ValueError(f"{label}: invalid or duplicate reporting date: {period}")
+        periods.add(period)
+        for column, value in row.items():
+            if column == "periodo" or value is None:
+                continue
+            if column not in columns:
+                raise ValueError(f"{label}: unmapped column {column}")
+            if not isinstance(value, Decimal) or not value.is_finite():
+                raise ValueError(f"{label}.{column}: expected a finite Decimal")
+            match = re.fullmatch(r"decimal\((\d+),(\d+)\)", columns[column])
+            precision, scale = map(int, match.groups())
+            limit = Decimal(10) ** (precision - scale)
+            if abs(value) >= limit:
+                raise ValueError(f"{label}.{column}: value exceeds {columns[column]}")
+            rounded = value.quantize(Decimal(1).scaleb(-scale))
+            if abs(rounded) >= limit:
+                raise ValueError(f"{label}.{column}: value exceeds {columns[column]}")
+            row[column] = rounded
+
+
 def main() -> None:
     days_back = int(os.getenv("FINANCIAL_DAYS_BACK", DEFAULT_DAYS_BACK))
+    if days_back <= 0:
+        raise ValueError("FINANCIAL_DAYS_BACK must be greater than zero")
     db = DoltDBManager()
 
     try:
         db.connect()
-        ensure_tables(db)
-        ensure_financial_columns(db)
+        validate_schema(db)
+        require_clean_database(db)
         start_date = (
             DEFAULT_START_DATE
             if needs_daily_backfill(db)
             else get_start_date(db, days_back)
         )
         rows = fetch_financial_sector(start_date, date.today())
-        upsert_financial_sector(db, rows)
-
         liquidity_start = get_supplemental_start_date(
             db,
             "reservas_netas_liquidez_millones_usd",
         )
         liquidity_rows = fetch_reserve_liquidity(liquidity_start)
-        upsert_supplemental_rows(
-            db,
-            liquidity_rows,
-            (
-                "reservas_netas_liquidez_millones_usd",
-                "drenajes_netos_corto_plazo_millones_usd",
-            ),
-            "reserve-liquidity",
-        )
-
         credit_quality_rows = fetch_credit_quality(DEFAULT_START_DATE)
-        upsert_supplemental_rows(
-            db,
-            credit_quality_rows,
-            (
-                "morosidad_sector_privado_porcentaje",
-                "morosidad_empresas_porcentaje",
-                "morosidad_familias_porcentaje",
-            ),
-            "credit-quality",
-        )
         balance_rows = fetch_monthly_balance(DEFAULT_START_DATE)
-        upsert_monthly_balance(db, balance_rows)
-        for table_name in TABLE_SCHEMAS:
-            db.dolt_add(table_name)
-        result = db.dolt_commit(
-            "Update Argentina financial-sector data - "
-            f"{datetime.now():%Y-%m-%d %H:%M:%S}"
-        )
-        LOGGER.info("Dolt commit result: %s", result)
+
+        for batch, table, label in (
+            (rows, TABLE_NAME, "daily financial series"),
+            (liquidity_rows, TABLE_NAME, "reserve liquidity"),
+            (credit_quality_rows, TABLE_NAME, "credit quality"),
+            (balance_rows, BALANCE_TABLE_NAME, "monthly balance"),
+        ):
+            validate_rows(batch, TABLE_COLUMNS[table], label)
+
+        with db.transaction():
+            require_clean_database(db)
+            upsert_financial_sector(db, rows)
+            upsert_supplemental_rows(
+                db,
+                liquidity_rows,
+                (
+                    "reservas_netas_liquidez_millones_usd",
+                    "drenajes_netos_corto_plazo_millones_usd",
+                ),
+                "reserve-liquidity",
+            )
+            upsert_supplemental_rows(
+                db,
+                credit_quality_rows,
+                (
+                    "morosidad_sector_privado_porcentaje",
+                    "morosidad_empresas_porcentaje",
+                    "morosidad_familias_porcentaje",
+                ),
+                "credit-quality",
+            )
+            upsert_monthly_balance(db, balance_rows)
+            for table_name in TABLE_COLUMNS:
+                db.dolt_add(table_name)
+            result = db.dolt_commit(
+                "Update Argentina financial-sector data - "
+                f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+            )
+        LOGGER.info("Financial-sector load completed: %s", result)
     finally:
         db.disconnect()
 

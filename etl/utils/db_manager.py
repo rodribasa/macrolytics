@@ -5,6 +5,7 @@ Database Manager - Handles connections and operations with Dolt
 """
 
 import pymysql
+from contextlib import contextmanager
 import os
 from typing import List, Dict, Any, Optional
 
@@ -25,6 +26,7 @@ class DoltDBManager:
             raise ValueError("❌ DOLT_DB not configured. Use: export DOLT_DB='mysql://user:@localhost:3306/macroeconomia'")
         
         self.connection = None
+        self._in_transaction = False
         self._parse_connection_string()
     
     def _parse_connection_string(self):
@@ -68,7 +70,7 @@ class DoltDBManager:
                 self.connection = pymysql.connect(
                     unix_socket='/tmp/mysql.sock',
                     user=self.user,
-                    password='',
+                    password=self.password,
                     database=self.database,
                     autocommit=False,
                     cursorclass=pymysql.cursors.DictCursor
@@ -80,7 +82,7 @@ class DoltDBManager:
                     host=self.host,
                     port=self.port,
                     user=self.user,
-                    password='',
+                    password=self.password,
                     database=self.database,
                     autocommit=False,
                     cursorclass=pymysql.cursors.DictCursor
@@ -98,6 +100,24 @@ class DoltDBManager:
             self.connection.close()
             print("✅ Connection closed")
     
+    @contextmanager
+    def transaction(self):
+        """Commit a complete load together, or roll it back on failure."""
+        if self.connection is None:
+            raise RuntimeError("No connection established")
+        if self._in_transaction:
+            raise RuntimeError("Nested transactions are not supported")
+        self.connection.begin()
+        self._in_transaction = True
+        try:
+            yield self
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
+        finally:
+            self._in_transaction = False
+
     def query(self, sql: str, params: tuple = None) -> List[Dict[str, Any]]:
         """
         Executes a query - Equivalent to queryPromise in JS
@@ -131,13 +151,14 @@ class DoltDBManager:
                 result = cursor.fetchall()
             else:
                 result = [{"affected_rows": cursor.rowcount}]
-                self.connection.commit()
+                if not self._in_transaction:
+                    self.connection.commit()
             
             cursor.close()
             return result
             
         except Exception as e:
-            if self.connection:
+            if self.connection and not self._in_transaction:
                 self.connection.rollback()
             raise
     

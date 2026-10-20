@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from openpyxl import Workbook
 
@@ -15,20 +15,136 @@ import populate_financial_sector_arg as financial
 
 
 class FinancialSectorETLTest(unittest.TestCase):
-    def test_ensure_tables_creates_every_financial_table(self):
+    def schema_db(self):
         db = Mock()
+        def query(sql):
+            if sql == "SHOW TABLES":
+                return [{"Tables": table} for table in financial.TABLE_COLUMNS]
+            table = sql.split()[-1]
+            return [
+                {"Field": column, "Type": sql_type,
+                 "Key": "PRI" if column == "periodo" else "",
+                 "Null": "NO" if column == "periodo" else "YES",
+                 "Default": None, "Extra": ""}
+                for column, sql_type in financial.TABLE_COLUMNS[table].items()
+            ]
+        db.query.side_effect = query
+        return db
 
-        financial.ensure_tables(db)
+    def test_schema_validation_is_read_only(self):
+        db = self.schema_db()
+        financial.validate_schema(db)
+        self.assertTrue(all(call.args[0].startswith("SHOW ") for call in db.query.call_args_list))
 
-        self.assertEqual(
-            db.query.call_count,
-            len(financial.TABLE_SCHEMAS),
+    def test_missing_column_fails_before_any_write(self):
+        db = self.schema_db()
+        query = db.query.side_effect
+        db.query.side_effect = lambda sql: [
+            row for row in query(sql)
+            if row.get("Field") != "creditos_sector_privado_millones_ars"
+        ]
+        with self.assertRaisesRegex(ValueError, "missing columns: creditos_sector_privado_millones_ars"):
+            financial.validate_schema(db)
+        self.assertTrue(all(call.args[0].startswith("SHOW ") for call in db.query.call_args_list))
+
+    def test_schema_rejects_an_incompatible_primary_key(self):
+        db = self.schema_db()
+        query = db.query.side_effect
+        def wrong_key(sql):
+            rows = query(sql)
+            for row in rows:
+                if row.get("Field") == "periodo":
+                    row["Key"] = ""
+            return rows
+        db.query.side_effect = wrong_key
+        with self.assertRaisesRegex(ValueError, "primary key must be periodo only"):
+            financial.validate_schema(db)
+
+    def test_pending_merge_and_uncommitted_work_are_rejected(self):
+        db = Mock()
+        db.query.return_value = [{"is_merging": 1}]
+        with self.assertRaisesRegex(RuntimeError, "pending merge"):
+            financial.require_clean_database(db)
+        db.query.side_effect = [[{"is_merging": 0}], [{"table_name": "fiscal_argentina", "status": "modified"}]]
+        with self.assertRaisesRegex(RuntimeError, "fiscal_argentina"):
+            financial.require_clean_database(db)
+
+    def test_connection_uses_configured_password_on_socket_and_tcp(self):
+        for socket_fails in (False, True):
+            with self.subTest(socket_fails=socket_fails):
+                db = financial.DoltDBManager("mysql://user:configured-password@localhost:3306/test")
+                connection = Mock()
+                responses = [OSError("socket unavailable"), connection] if socket_fails else [connection]
+                with patch("utils.db_manager.pymysql.connect", side_effect=responses) as connect:
+                    db.connect()
+                self.assertEqual(connect.call_count, 2 if socket_fails else 1)
+                for call in connect.call_args_list:
+                    self.assertEqual(call.kwargs["password"], "configured-password")
+
+    def test_transaction_does_not_commit_each_row(self):
+        db = financial.DoltDBManager("mysql://user:@localhost:3306/test")
+        db.connection = Mock()
+        db.connection.cursor.return_value.rowcount = 1
+        with db.transaction():
+            db.query("INSERT INTO sample VALUES (1)")
+            db.query("INSERT INTO sample VALUES (2)")
+            db.connection.commit.assert_not_called()
+        db.connection.begin.assert_called_once()
+        db.connection.commit.assert_called_once()
+        db.connection.rollback.assert_not_called()
+
+    def test_transaction_rolls_back_the_whole_load(self):
+        db = financial.DoltDBManager("mysql://user:@localhost:3306/test")
+        db.connection = Mock()
+        cursor = db.connection.cursor.return_value
+        cursor.rowcount = 1
+        cursor.execute.side_effect = [None, RuntimeError("load failed")]
+        with self.assertRaisesRegex(RuntimeError, "load failed"):
+            with db.transaction():
+                db.query("INSERT INTO sample VALUES (1)")
+                db.query("INSERT INTO sample VALUES (2)")
+        db.connection.commit.assert_not_called()
+        db.connection.rollback.assert_called_once()
+        self.assertFalse(db._in_transaction)
+
+    def test_missing_values_do_not_overwrite_existing_observations(self):
+        db = Mock()
+        financial.upsert_supplemental_rows(
+            db, [{"periodo": date(2026, 8, 1), "morosidad_empresas_porcentaje": None}],
+            ("morosidad_empresas_porcentaje",), "credit quality",
         )
-        executed_sql = " ".join(
-            call.args[0] for call in db.query.call_args_list
-        )
-        for table_name in financial.TABLE_SCHEMAS:
-            self.assertIn(table_name, executed_sql)
+        sql, values = db.query.call_args.args
+        self.assertIn("COALESCE(VALUES(morosidad_empresas_porcentaje), morosidad_empresas_porcentaje)", sql)
+        self.assertIsNone(values[1])
+
+    def test_rows_reject_duplicate_dates_nan_and_overflow(self):
+        column = "morosidad_sector_privado_porcentaje"
+        for rows in (
+            [{"periodo": date(2026, 8, 1)}, {"periodo": date(2026, 8, 1)}],
+            [{"periodo": date(2026, 8, 1), column: Decimal("NaN")}],
+            [{"periodo": date(2026, 8, 1), column: Decimal("1000000")}],
+        ):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                financial.validate_rows(rows, financial.TABLE_COLUMNS[financial.TABLE_NAME], "test")
+
+    def test_empty_source_value_is_not_zero(self):
+        with self.assertRaises(ValueError):
+            financial.parse_localized_decimal("")
+
+    def test_source_failure_does_not_start_writing(self):
+        db = Mock()
+        with patch.object(financial, "DoltDBManager", return_value=db), \
+             patch.object(financial, "validate_schema"), \
+             patch.object(financial, "require_clean_database"), \
+             patch.object(financial, "needs_daily_backfill", return_value=True), \
+             patch.object(financial, "fetch_financial_sector", return_value=[]), \
+             patch.object(financial, "get_supplemental_start_date", return_value=date(2017, 1, 1)), \
+             patch.object(financial, "fetch_reserve_liquidity", side_effect=ValueError("source unavailable")):
+            with self.assertRaisesRegex(ValueError, "source unavailable"):
+                financial.main()
+        db.transaction.assert_not_called()
+        db.dolt_commit.assert_not_called()
+        db.disconnect.assert_called_once()
 
     def test_fetch_series_parses_bcra_response(self):
         response = Mock()
@@ -171,6 +287,28 @@ class FinancialSectorETLTest(unittest.TestCase):
             rows[0]["morosidad_familias_porcentaje"],
             Decimal("12.77"),
         )
+
+    def test_credit_quality_reads_august_2026_summary_headers(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Informe sobre Bancos - Agosto de 2026"])
+        sheet.append(["Ratio de irregularidad del crédito al sector privado"])
+        sheet.append([])
+        sheet.append(["Private sector non-performing financing ratio"])
+        sheet.append([])
+        sheet.append([
+            "Fecha", "Total sector privado", "Empresas", "Familias",
+            "Familias – Personales + TC",
+        ])
+        sheet.append([
+            "Date", "Total private sector", "Companies", "Households",
+            "Households – Personal loans + Credit cards",
+        ])
+        sheet.append([datetime(2026, 8, 1), 7.63, 3.5, 12.77, 15.2])
+
+        self.assertEqual(financial._credit_quality_column_indexes(sheet), {
+            "private": 1, "companies": 2, "households": 3,
+        })
 
     def test_bank_report_workbook_falls_back_to_previous_publication(self):
         index_response = Mock()

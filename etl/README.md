@@ -205,3 +205,43 @@ Check that:
 3. Currency pairs exist in `pair` table
 
 
+
+## Financial-sector ETL
+
+`populate_financial_sector_arg.py` loads the existing
+`financial_sector_argentina` and `bcra_balance_argentina` tables. It never
+creates or alters their schema. The schema contract is versioned in
+`data/create_financial_sector_arg.sql`; mismatches stop the load before writes.
+The database must have no pending merge or uncommitted work.
+
+The sources and transformations are unchanged from the initial financial load:
+
+- BCRA Monetary Statistics API v4, with the fixed identifiers in
+  `FINANCIAL_SERIES`; daily series retain their published units.
+- BCRA/FMI NEDD reserve-liquidity PDFs, with the existing net-liquidity
+  calculation based on published reserve assets and short-term drains.
+- BCRA bank-report series workbook, sheet `8`, for monthly delinquency
+  percentages. Both the grouped headers and the direct total/company/household
+  headers are supported.
+- BCRA `din1_ser.txt`, with the fixed identifiers in `MONTHLY_BALANCE_SERIES`.
+  Amounts are converted from thousands to millions of ARS.
+
+The daily workflow can run the load once per day. `FINANCIAL_DAYS_BACK`
+(default 30) rereads recent daily observations for source revisions. The
+existing historical backfill for credit/deposit series starts in January 2017
+until those series have historical coverage. Reserve-liquidity PDFs reread
+62 days before the latest stored observation; credit-quality and balance
+series reread their published history from January 2017 on each run. These
+monthly inputs remain monthly even though the job checks them daily.
+
+All sources are downloaded and validated before loading. The upserts and
+Dolt commit run inside one transaction. Failed writes roll back the load;
+identical reruns leave the same data and create no new data commit. An absent
+source value preserves an existing observation, while a published zero or
+non-null revision replaces it. Clearing a historical value requires a separate,
+explicit source-correction policy.
+
+Legacy databases missing the eight financial columns need a separately reviewed,
+one-time migration: `data/migrations/financial_sector_missing_columns.sql`.
+Resolve any merge and preserve unrelated work before applying it. The ETL does
+not execute that file.
