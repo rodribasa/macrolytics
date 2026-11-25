@@ -564,6 +564,26 @@ def _credit_quality_column_indexes(sheet) -> dict[str, int | None]:
     return indexes
 
 
+def _credit_quality_sheet(workbook):
+    """Find the official ratio chart; chart numbers change between reports."""
+    candidates = []
+    for sheet in workbook:
+        titles = {
+            " ".join(str(value or "").casefold().split())
+            for row in sheet.iter_rows(min_row=1, max_row=5, values_only=True)
+            for value in row
+        }
+        if "ratio de irregularidad del crédito al sector privado" in titles:
+            indexes = _credit_quality_column_indexes(sheet)
+            # Prefer the summary chart, which also publishes companies.
+            if indexes["companies"] is not None:
+                return sheet
+            candidates.append(sheet)
+    if candidates:
+        return candidates[0]
+    raise ValueError("BCRA bank-report workbook has no private-sector delinquency sheet")
+
+
 def fetch_credit_quality(
     start_date: date,
     *,
@@ -575,7 +595,7 @@ def fetch_credit_quality(
         read_only=True,
         data_only=True,
     )
-    sheet = workbook["8"]
+    sheet = _credit_quality_sheet(workbook)
     indexes = _credit_quality_column_indexes(sheet)
     rows = []
 

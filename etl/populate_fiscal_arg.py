@@ -13,6 +13,8 @@ from urllib.parse import urljoin, urlparse
 
 import pandas as pd
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -40,6 +42,12 @@ class ONPStructureError(RuntimeError):
 def make_session():
     session = requests.Session()
     session.headers.update(REQUEST_HEADERS)
+    session.mount("https://", HTTPAdapter(max_retries=Retry(
+        total=3,
+        backoff_factor=1,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods={"GET"},
+    )))
     return session
 
 
