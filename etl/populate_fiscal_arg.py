@@ -54,7 +54,7 @@ def make_session():
 ONP_SESSION = make_session()
 
 
-def get_onp_response(url, timeout=60):
+def get_onp_response(url, timeout=(10, 60)):
     """Fetch one ONP resource with normal CA and hostname validation."""
     return ONP_SESSION.get(url, timeout=timeout)
 
@@ -331,11 +331,15 @@ def collect_aif_links(last_periods):
     )
     links = []
     omitted_years = []
-    for year in range(start_year, current_year + 1):
+    # Start with the newest year; older indexes are unnecessary once the
+    # complete revision window is covered. Backfills still scan every year.
+    for year in range(current_year, start_year - 1, -1):
         year_links = fetch_aif_links(year)
         if not year_links:
             omitted_years.append(year)
         links.extend(year_links)
+        if last_periods < 100 and len(links) >= last_periods:
+            break
 
     if not links:
         raise RuntimeError("No monthly AIF Excel files were found")
