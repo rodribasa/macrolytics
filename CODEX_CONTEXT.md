@@ -140,6 +140,19 @@ ETL:
 
 etl/populate_emae_arg.py
 
+Each run checks Datos Argentina's fixed series IDs and INDEC's official
+`sh_emae_mensual_base2004.xls` / `sh_emae_actividad_base2004.xls` workbooks.
+Both provide monthly index levels with base 2004=100. Fixed workbook headers
+select the three general indices and the 16 sector indices, never growth rates.
+The source reaching the latest reference month takes precedence for revisions;
+INDEC wins ties. Missing values fall back to the other source and existing
+database values remain intact when neither source provides a value.
+HTTP/connection failures permit using the other source; malformed data fail
+before writing. `EMAE_LAST_PERIODS` controls the revision window (default 5).
+If both sources lag behind the latest stored period, the run skips stale
+revisions. The ETL validates the existing schema and clean Dolt state, loads
+the batch in one transaction, and creates a local Dolt commit.
+
 ### Quarterly GDP
 
 Tables:

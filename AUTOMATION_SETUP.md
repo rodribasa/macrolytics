@@ -110,6 +110,60 @@ You can also run the workflow manually:
 3. Click "Run workflow"
 4. Optionally change "days_back" parameter
 
+## Data update email notifications
+
+Manually create a **Novedades de datos** issue. The workflow only reads that issue
+and adds comments; it does not create issues or change their title or description.
+Comments are public, but no email address is included in the repository or workflow.
+
+To enable notifications:
+
+1. Create the issue from **Issues → New issue**. You can choose any title and
+   description; **Novedades de datos** is recommended. Note its number: for a URL
+   ending in `/issues/42`, the number is `42`.
+2. In the repository, open **Settings → Secrets and variables → Actions → Variables**
+   and create a **Repository variable** named `DATA_NEWS_ISSUE_NUMBER`, with that
+   number as its value. This is not a secret. If the variable is missing,
+   notifications are skipped and the ETLs continue to run.
+3. Publish the workflow and `.github/scripts/` changes to the default branch.
+4. Check that you are subscribed to the issue (**Unsubscribe** means you are already
+   subscribed; otherwise, click **Subscribe**).
+5. In [Settings → Notifications](https://github.com/settings/notifications), enable
+   **Email** for conversations you participate in or subscribe to. This setting is
+   separate from Actions workflow failure notifications.
+6. Run **Actions → Daily ETL Update → Run workflow**, or wait for the daily run.
+
+No email passwords, new API keys, or email delivery services are required. The
+workflow uses the temporary GitHub `GITHUB_TOKEN` with `issues: write`. If posting a
+comment returns a 403 error, check that repository or organization policies allow
+that permission.
+
+On the first run, the bot adds an activation comment before the ETLs run, recording
+the initial commit. After that, it only comments when it finds published updates.
+If initialization fails, the ETLs continue and the workflow reports the configuration
+error at the end.
+
+Each run posts at most one update summary covering new periods, revisions, and
+removed periods, with observation dates and a link to the published data. The
+first run may also post the activation comment. Comparisons use committed data,
+never uncommitted changes. If there are no relevant changes or the DoltHub push
+fails, no update summary is posted. Changes from successful ETLs are reported even
+if another ETL fails.
+
+The entire `fx_rate` table (USD, UVA, and CER) and the
+`financial_sector_argentina.compras_divisas_millones_usd` column are excluded.
+Other financial series, including daily series, remain included. The notification
+tables are explicitly listed in `.github/scripts/data_news.py`; add new tables
+there to include them.
+
+The issue stores the last notified commit in an HTML marker. This prevents
+duplicates and allows pending updates to be recovered if notification delivery
+fails after the data is published. Do not delete the markers or bot comments:
+they define the comparison baseline. Keep the issue open; use **Unsubscribe** to
+stop receiving emails. Workflow runs are serialized to prevent overlapping
+comments. The first run starts from the commit before its ETLs; it does not report
+the entire history before installation.
+
 ## 🏃 Local Testing
 
 ### Test the daily update script locally:

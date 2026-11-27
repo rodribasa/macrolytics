@@ -13,9 +13,18 @@ on:
         required: false
         default: '7'
 
+concurrency:
+  group: daily-etl
+  cancel-in-progress: false
+
 jobs:
   update-data:
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
+    outputs:
+      failed_etls: ${{ steps.etl_result.outputs.failed_etls }}
     env:
       DOLT_DB: "mysql://user:@localhost:3306/macroeconomia"
       UPDATE_DAYS: ${{ github.event.inputs.days_back || '7' }}
@@ -211,6 +220,15 @@ jobs:
           dolt sql -q "GRANT ALL PRIVILEGES ON *.* TO 'user'@'localhost'" || true
           dolt sql -q "FLUSH PRIVILEGES" || true
 
+      - name: Initialize data news checkpoint
+        id: data_baseline
+        if: ${{ vars.DATA_NEWS_ISSUE_NUMBER != '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATA_NEWS_ISSUE_NUMBER: ${{ vars.DATA_NEWS_ISSUE_NUMBER }}
+        run: python .github/scripts/data_news.py baseline
+
       - name: ETL - FX and UVA
         id: etl_fx_uva
         continue-on-error: true
@@ -352,6 +370,13 @@ jobs:
           cd macroeconomia
           dolt push origin main
 
+      - name: Publish data news to GitHub issue
+        if: ${{ always() && steps.push_commits.outcome == 'success' && steps.data_baseline.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATA_NEWS_ISSUE_NUMBER: ${{ vars.DATA_NEWS_ISSUE_NUMBER }}
+        run: python .github/scripts/data_news.py publish
+
       - name: Stop Dolt SQL server
         if: always()
         run: |
@@ -384,32 +409,30 @@ jobs:
             echo "| DoltHub push | ${{ steps.push_commits.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Fail job if any ETL failed
+      - name: Report data news initialization failure
+        if: ${{ always() && steps.data_baseline.outcome == 'failure' }}
+        run: |
+          echo "::error::No se pudieron inicializar los avisos. Revisar DATA_NEWS_ISSUE_NUMBER y el acceso al issue."
+          exit 1
+
+      - name: Identify failed ETLs
+        id: etl_result
         if: always()
-        run: |
-          outcomes=(
-            "${{ steps.etl_fx_uva.outcome }}"
-            "${{ steps.etl_ipc.outcome }}"
-            "${{ steps.etl_wages.outcome }}"
-            "${{ steps.etl_basic_baskets.outcome }}"
-            "${{ steps.etl_poverty.outcome }}"
-            "${{ steps.etl_emae.outcome }}"
-            "${{ steps.etl_pbi.outcome }}"
-            "${{ steps.etl_trade.outcome }}"
-            "${{ steps.etl_fiscal.outcome }}"
-            "${{ steps.etl_confidence.outcome }}"
-            "${{ steps.etl_financial.outcome }}"
-          )
+        env:
+          ETL_STEPS: ${{ toJSON(steps) }}
+        run: python .github/scripts/etl_result.py
 
-          for outcome in "${outcomes[@]}"; do
-            if [ "$outcome" = "failure" ]; then
-              echo "At least one ETL failed; successful commits were pushed first."
-              exit 1
-            fi
-          done
-
-      - name: Notify on failure
-        if: failure()
+  etl-failures:
+    needs: update-data
+    if: ${{ always() && needs.update-data.outputs.failed_etls != '' }}
+    name: "ETL failed: ${{ needs.update-data.outputs.failed_etls }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report failed ETLs
+        env:
+          FAILED_ETLS: ${{ needs.update-data.outputs.failed_etls }}
         run: |
-          echo "❌ Daily ETL update failed"
-          echo "Check logs for details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          echo "::error title=Failed ETLs::$FAILED_ETLS"
+          echo "Failed ETLs: $FAILED_ETLS" >> "$GITHUB_STEP_SUMMARY"
+          echo "Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
