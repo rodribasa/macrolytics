@@ -233,8 +233,22 @@ The final ETL should therefore use deterministic sources.
 
 Current intended design:
 
-1. Official monthly ONP AIF Excel:
+1. Official monthly Hacienda AIF Excel, downloaded from
+   `https://www.argentina.gob.ar/economia/sechacienda/infoestadistica`:
    read every published balance-sheet row directly from the `TOTAL` column.
+   The index links XLS/XLSX, ZIP and RAR files; RAR uses `bsdtar`
+   (`libarchive-tools` in Actions). July 2026 uses the fixed official XLSX
+   from its monthly release because that month is absent from the index.
+   Monthly titles are checked when present, accumulated sheets are excluded,
+   and missing months fail the revision window. ONP is no longer contacted.
+   The 2026-11-30 comparison covered 57 AIF rows across 22 months: 1,252 of
+   1,254 stored values matched. The authorized source change adopts Hacienda's
+   July 2026 classification of 256.40 million ARS as financial investment in
+   provinces/CABA rather than the previously stored remainder category.
+   See `data/validation/fiscal_hacienda_comparison_2026-11-30.json`.
+   Schema and clean Dolt state are checked before downloads; writes use a
+   transaction, two-decimal Decimal amounts, and preserve stored values when
+   incoming observations are missing.
 
 2. Datos Argentina / IMIG:
    use fixed IDs only for detailed tax breakdown.

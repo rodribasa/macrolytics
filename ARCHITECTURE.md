@@ -540,6 +540,13 @@ fiscal_argentina
 
 ## Main Fiscal Source
 
+Monthly AIF downloads now use the official Hacienda index on Argentina.gob.ar:
+`https://www.argentina.gob.ar/economia/sechacienda/infoestadistica`.
+The same 57 consolidated SPN `TOTAL` rows are read from XLS/XLSX workbooks,
+including those distributed as ZIP or RAR. The ETL no longer requests the ONP
+execution pages. Fixed Datos Argentina IMIG series remain unchanged.
+
+
 Official monthly Excel workbooks published by:
 
 ```text

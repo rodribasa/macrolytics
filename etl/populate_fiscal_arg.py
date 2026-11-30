@@ -4,9 +4,13 @@
 import logging
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unicodedata
+import zipfile
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html.parser import HTMLParser
 from io import BytesIO
 from urllib.parse import urljoin, urlparse
@@ -26,17 +30,19 @@ TABLE_NAME = "fiscal_argentina"
 AIF_START_YEAR = 2017
 LAST_PERIODS = int(os.getenv("FISCAL_LAST_PERIODS", "6"))
 
-# `www.economia.gob.ar` currently presents an expired leaf certificate and
-# redirects to this official Ministry of Economy host. Using the canonical
-# target avoids weakening TLS while keeping the same ONP-published workbooks.
-ONP_PAGE_URL = "https://www.mecon.gob.ar/onp/ejecucion/{year}"
+HACIENDA_INDEX_URL = "https://www.argentina.gob.ar/economia/sechacienda/infoestadistica"
+# July is missing from the index, but the official monthly release links this file:
+# https://www.argentina.gob.ar/noticias/en-julio-el-sector-publico-nacional-volvio-registrar-superavit-financiero-244897-millones-y
+HACIENDA_EXTRA_LINKS = {
+    date(2026, 7, 1): "https://www.argentina.gob.ar/sites/default/files/2026/08/julio_26.xlsx",
+}
 SERIES_URL = "https://apis.datos.gob.ar/series/api/series"
 REQUEST_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Macrolytics/1.0)"}
 MAX_SOURCE_LAG_MONTHS = 2
 
 
-class ONPStructureError(RuntimeError):
-    """The official ONP page responded but no longer has the expected shape."""
+class FiscalSourceError(RuntimeError):
+    """The official fiscal source does not have the expected structure."""
 
 
 def make_session():
@@ -51,12 +57,12 @@ def make_session():
     return session
 
 
-ONP_SESSION = make_session()
+FISCAL_SESSION = make_session()
 
 
-def get_onp_response(url, timeout=(10, 60)):
-    """Fetch one ONP resource with normal CA and hostname validation."""
-    return ONP_SESSION.get(url, timeout=timeout)
+def get_fiscal_response(url, timeout=(10, 60)):
+    """Fetch one fiscal resource with normal CA and hostname validation."""
+    return FISCAL_SESSION.get(url, timeout=timeout)
 
 
 # Fixed official IMIG IDs. Never replace these with fuzzy metadata matching.
@@ -225,7 +231,7 @@ def parse_amount(value):
 
 
 class AIFPageParser(HTMLParser):
-    """Extract monthly Excel links only from the AIF section of an ONP page."""
+    """Parse historical ONP indexes; current downloads use HaciendaIndexParser."""
 
     def __init__(self):
         super().__init__()
@@ -268,51 +274,64 @@ class AIFPageParser(HTMLParser):
         self.current_href = None
 
 
+class HaciendaIndexParser(HTMLParser):
+    """Read exact month labels under the official base-cash section and year."""
+
+    def __init__(self):
+        super().__init__()
+        self.in_section = False
+        self.year = None
+        self.tag = None
+        self.text = []
+        self.href = None
+        self.links = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("h2", "h4", "a"):
+            self.tag = tag
+            self.text = []
+            self.href = dict(attrs).get("href") if tag == "a" else None
+
+    def handle_data(self, data):
+        if self.tag:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != self.tag:
+            return
+        text = normalize_text(" ".join(self.text))
+        if tag == "h2":
+            self.in_section = text == "SECTOR PUBLICO BASE CAJA E INFORME MENSUAL DE INGRESOS Y GASTOS"
+            self.year = None
+        elif self.in_section and tag == "h4":
+            self.year = int(text) if re.fullmatch(r"20[0-9]{2}", text) else None
+        elif self.in_section and self.year and tag == "a" and text in MONTHS and self.href:
+            period = date(self.year, MONTHS[text], 1)
+            url = urljoin(HACIENDA_INDEX_URL, self.href)
+            if urlparse(url).hostname != "www.argentina.gob.ar":
+                raise FiscalSourceError(f"Unexpected fiscal download host: {url}")
+            if period in self.links and self.links[period] != url:
+                raise FiscalSourceError(f"Conflicting fiscal links for {period}")
+            self.links[period] = url
+        self.tag = None
+
+
 def fetch_aif_links(year):
-    page_url = ONP_PAGE_URL.format(year=year)
-    LOGGER.info("Fetching ONP AIF index for %s: %s", year, page_url)
-    try:
-        response = get_onp_response(page_url)
-    except requests.exceptions.SSLError as exc:
-        LOGGER.error("ONP TLS validation failed for %s: %s", page_url, exc)
-        raise
-
-    if response.status_code == 404:
-        LOGGER.warning("Skipping unavailable ONP year %s: %s", year, page_url)
-        return []
-    try:
-        response.raise_for_status()
-    except requests.exceptions.HTTPError as exc:
-        LOGGER.error(
-            "ONP HTTP error for year %s at %s: %s",
-            year,
-            page_url,
-            exc,
-        )
-        raise
-
-    if not response.encoding:
-        response.encoding = response.apparent_encoding
-    if not response.text.strip():
-        raise ONPStructureError(
-            f"ONP returned an empty execution page for {year}: {page_url}"
-        )
-    parser = AIFPageParser()
+    LOGGER.info("Fetching Hacienda fiscal index for %s", year)
+    response = get_fiscal_response(HACIENDA_INDEX_URL)
+    response.raise_for_status()
+    parser = HaciendaIndexParser()
     parser.feed(response.text)
-    links = [
-        {
-            "period": date(year, month, 1),
-            "url": urljoin(response.url or page_url, href),
-        }
-        for month, href in parser.links.items()
+    if not parser.links:
+        raise FiscalSourceError("Hacienda index has no monthly base-cash downloads")
+    links = dict(parser.links)
+    for period, url in HACIENDA_EXTRA_LINKS.items():
+        if any(item.year == period.year for item in links):
+            links.setdefault(period, url)
+    return [
+        {"period": period, "url": url}
+        for period, url in links.items() if period.year == year
     ]
-    if not links:
-        raise ONPStructureError(
-            "ONP execution page structure changed or has no monthly AIF "
-            f"workbooks for {year}: {page_url}"
-        )
-    LOGGER.info("Found %s monthly ONP AIF workbooks for %s", len(links), year)
-    return links
 
 
 def month_distance(later, earlier):
@@ -342,35 +361,38 @@ def collect_aif_links(last_periods):
             break
 
     if not links:
-        raise RuntimeError("No monthly AIF Excel files were found")
+        raise RuntimeError("No monthly AIF files were found")
     if last_periods >= 100 and omitted_years:
         raise RuntimeError(
-            "Cannot safely backfill fiscal history because ONP years are "
+            "Cannot safely backfill fiscal history because Hacienda years are "
             f"unavailable: {', '.join(map(str, omitted_years))}"
         )
 
     selected = sorted(links, key=lambda item: item["period"])[-last_periods:]
     if last_periods < 100 and len(selected) < last_periods:
         raise RuntimeError(
-            f"ONP supplied only {len(selected)} of {last_periods} required "
+            f"Hacienda supplied only {len(selected)} of {last_periods} required "
             "monthly AIF workbooks"
         )
 
+    if any(month_distance(right["period"], left["period"]) != 1
+           for left, right in zip(selected, selected[1:])):
+        raise FiscalSourceError("Hacienda fiscal window has missing monthly downloads")
     latest_period = selected[-1]["period"]
     lag = month_distance(date.today(), latest_period)
     if lag > MAX_SOURCE_LAG_MONTHS:
         raise RuntimeError(
-            "Latest ONP AIF workbook is stale: "
+            "Latest Hacienda AIF workbook is stale: "
             f"{latest_period:%Y-%m} ({lag} months behind current month)"
         )
     if omitted_years:
         LOGGER.warning(
-            "Omitted ONP years %s; selected range remains complete and fresh",
+            "Omitted Hacienda years %s; selected range remains complete and fresh",
             ", ".join(map(str, omitted_years)),
         )
 
     LOGGER.info(
-        "Selected %s ONP AIF periods from %s through %s",
+        "Selected %s Hacienda AIF periods from %s through %s",
         len(selected),
         selected[0]["period"],
         selected[-1]["period"],
@@ -440,21 +462,58 @@ def extract_aif_values(frame, layout):
     return values
 
 
+def workbook_contents(content, url):
+    """Read archive members in memory; never extract supplied paths to disk."""
+    suffix = urlparse(url).path.lower()
+    if suffix.endswith(".zip"):
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            return [
+                archive.read(name) for name in archive.namelist()
+                if name.lower().endswith((".xls", ".xlsx")) and not name.startswith("__MACOSX/")
+            ]
+    if suffix.endswith(".rar"):
+        # bsdtar is provided by libarchive-tools in GitHub Actions and by macOS.
+        with tempfile.NamedTemporaryFile(suffix=".rar") as archive:
+            archive.write(content)
+            archive.flush()
+            names = subprocess.run(
+                ["bsdtar", "-tf", archive.name], check=True, capture_output=True, text=True,
+            ).stdout.splitlines()
+            return [
+                subprocess.run(["bsdtar", "-xOf", archive.name, name],
+                               check=True, capture_output=True).stdout
+                for name in names if name.lower().endswith((".xls", ".xlsx"))
+            ]
+    if suffix.endswith((".xls", ".xlsx")):
+        return [content]
+    raise FiscalSourceError(f"Unsupported Hacienda download format: {url}")
+
+
 def fetch_aif_period(period, url):
-    LOGGER.info("Fetching ONP AIF workbook for %s: %s", period, url)
-    try:
-        response = get_onp_response(url)
-        response.raise_for_status()
-    except requests.exceptions.SSLError as exc:
-        LOGGER.error("ONP TLS validation failed for workbook %s: %s", url, exc)
-        raise
-    except requests.exceptions.HTTPError as exc:
-        LOGGER.error("ONP HTTP error for workbook %s: %s", url, exc)
-        raise
-    if not response.content:
-        raise RuntimeError(f"ONP returned an empty AIF workbook for {period}: {url}")
-    frame, layout = read_aif_workbook(response.content)
-    return {"period": period, **extract_aif_values(frame, layout)}
+    LOGGER.info("Fetching Hacienda AIF for %s: %s", period, url)
+    response = get_fiscal_response(url)
+    response.raise_for_status()
+    candidates = []
+    for content in workbook_contents(response.content, url):
+        excel = pd.ExcelFile(BytesIO(content))
+        for sheet in excel.sheet_names:
+            frame = pd.read_excel(excel, sheet_name=sheet, header=None)
+            layout = find_sheet_layout(frame)
+            if layout is None:
+                continue  # IMIG tables have a different layout; they are not AIF.
+            if "ACUMULADO" in normalize_text(sheet):
+                continue
+            titles = [normalize_text(cell) for row in frame.head(10).values for cell in row
+                      if "SECTOR PUBLICO BASE CAJA" in normalize_text(cell)]
+            if titles:
+                expected = {f"SECTOR PUBLICO BASE CAJA {month} {period.year}"
+                            for month, number in MONTHS.items() if number == period.month}
+                if not any(title in expected for title in titles):
+                    raise FiscalSourceError(f"AIF workbook period does not match {period}: {titles}")
+            candidates.append(extract_aif_values(frame, layout))
+    if len(candidates) != 1:
+        raise FiscalSourceError(f"Expected one monthly AIF table for {period}, found {len(candidates)}: {url}")
+    return {"period": period, **candidates[0]}
 
 
 def fetch_aif_data():
@@ -513,7 +572,15 @@ def fetch_fiscal_data():
 
 
 def clean_value(value):
-    return None if pd.isna(value) else float(value)
+    if pd.isna(value):
+        return None
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError(f"Non-finite fiscal amount: {value!r}")
+        return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError(f"Invalid fiscal amount: {value!r}") from exc
 
 
 def upsert_fiscal(db, fiscal):
@@ -524,7 +591,9 @@ def upsert_fiscal(db, fiscal):
 
     columns = ["period", *VALUE_COLUMNS]
     placeholders = ", ".join(["%s"] * len(columns))
-    updates = ", ".join(f"{column}=VALUES({column})" for column in VALUE_COLUMNS)
+    updates = ", ".join(
+        f"{column}=COALESCE(VALUES({column}), {column})" for column in VALUE_COLUMNS
+    )
     sql = (
         f"INSERT INTO {TABLE_NAME} ({', '.join(columns)}) VALUES ({placeholders}) "
         f"ON DUPLICATE KEY UPDATE {updates}"
@@ -555,12 +624,29 @@ def upsert_fiscal(db, fiscal):
     return counts
 
 
+def validate_fiscal_database(db):
+    schema = {row["Field"]: row for row in db.query(f"SHOW COLUMNS FROM {TABLE_NAME}")}
+    expected = {"period": "date", **{column: "decimal(20,2)" for column in VALUE_COLUMNS}}
+    incompatible = [column for column, kind in expected.items()
+                    if column not in schema or schema[column]["Type"].lower() != kind]
+    if incompatible:
+        raise ValueError(f"Incompatible fiscal schema: {', '.join(incompatible)}")
+    if [column for column, row in schema.items() if row["Key"] == "PRI"] != ["period"]:
+        raise ValueError("Fiscal primary key must be period")
+    if db.query("SELECT * FROM dolt_status"):
+        raise RuntimeError("Dolt has uncommitted changes; fiscal load stopped")
+    if db.query("SELECT is_merging FROM dolt_merge_status")[0]["is_merging"]:
+        raise RuntimeError("Dolt has a pending merge; fiscal load stopped")
+
+
 def main():
-    fiscal = fetch_fiscal_data()
     db = DoltDBManager()
     try:
         db.connect()
-        upsert_fiscal(db, fiscal)
+        validate_fiscal_database(db)
+        fiscal = fetch_fiscal_data()
+        with db.transaction():
+            upsert_fiscal(db, fiscal)
         db.dolt_add(TABLE_NAME)
         result = db.dolt_commit(f"Update Argentina fiscal data - {datetime.now():%Y-%m-%d %H:%M:%S}")
         LOGGER.info("Dolt commit result: %s", result)
