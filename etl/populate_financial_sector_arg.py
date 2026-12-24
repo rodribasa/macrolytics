@@ -492,7 +492,7 @@ def _credit_quality_column_indexes(sheet) -> dict[str, int | None]:
     """Locate published delinquency ratios from the workbook headers."""
     header_rows = list(sheet.iter_rows(
         min_row=1,
-        max_row=min(15, sheet.max_row),
+        max_row=min(50, sheet.max_row),
         values_only=True,
     ))
     group_starts: dict[str, int] = {}
@@ -514,6 +514,14 @@ def _credit_quality_column_indexes(sheet) -> dict[str, int | None]:
                     "non-performing ratio" in label
                     and "financing" not in label
                 )
+                or (
+                    "tasa de morosidad" in label
+                    or "morosidad" in label
+                )
+                or (
+                    "non-performing" in label
+                    and "financing" not in label
+                )
             )
             if is_ratio_column:
                 ratio_columns.add(column)
@@ -525,6 +533,7 @@ def _credit_quality_column_indexes(sheet) -> dict[str, int | None]:
                 group_starts.setdefault("companies", column)
             if label in {
                 "sistema", "system", "total sector privado", "total private sector",
+                "sector privado", "private sector",
             }:
                 direct_columns.setdefault("private", column)
 
@@ -574,7 +583,7 @@ def _credit_quality_sheet(workbook):
     for sheet in workbook:
         titles = {
             " ".join(str(value or "").casefold().split())
-            for row in sheet.iter_rows(min_row=1, max_row=5, values_only=True)
+            for row in sheet.iter_rows(min_row=1, max_row=min(15, sheet.max_row), values_only=True)
             for value in row
         }
         # Older reports identify the chart only by its grouped headers.
@@ -583,8 +592,16 @@ def _credit_quality_sheet(workbook):
             "familias / households",
             "ratio de irregularidad (eje der.)",
         }
+        has_private_morosidad = any(
+            "sector privado" in title
+            and ("morosidad" in title or "irregularidad" in title)
+            for title in titles
+        )
         if (
             "ratio de irregularidad del crédito al sector privado" in titles
+            or "tasa de morosidad del crédito al sector privado" in titles
+            or "credit quality" in titles
+            or has_private_morosidad
             or grouped_headers <= titles
         ):
             indexes = _credit_quality_column_indexes(sheet)

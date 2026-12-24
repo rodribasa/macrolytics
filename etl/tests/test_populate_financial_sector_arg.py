@@ -323,6 +323,29 @@ class FinancialSectorETLTest(unittest.TestCase):
             "private": 1, "companies": 2, "households": 3,
         })
 
+    def test_credit_quality_reads_morosidad_headers(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Informe sobre Bancos"])
+        sheet.append(["Morosidad del crédito"])
+        sheet.append([
+            "Fecha",
+            "Sector privado",
+            "Empresas",
+            "Familias",
+        ])
+        sheet.append([
+            "Tasa de morosidad",
+            "Tasa de morosidad",
+            "Tasa de morosidad",
+            "Tasa de morosidad",
+        ])
+        sheet.append([datetime(2026, 12, 1), 7.1, 3.2, 12.5])
+
+        self.assertEqual(financial._credit_quality_column_indexes(sheet), {
+            "private": 1, "companies": 2, "households": 3,
+        })
+
     def test_bank_report_workbook_falls_back_to_previous_publication(self):
         index_response = Mock()
         index_response.raise_for_status.return_value = None
