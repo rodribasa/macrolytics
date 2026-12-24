@@ -301,6 +301,31 @@ class FinancialSectorETLTest(unittest.TestCase):
         summary.append(["Fecha", "Total sector privado", "Empresas", "Familias"])
         self.assertIs(financial._credit_quality_sheet(workbook), summary)
 
+    def test_credit_quality_reads_october_2026_summary(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "7"
+        sheet["A2"] = "Ratio de irregularidad del crédito al sector privado"
+        sheet["A6"] = "Por grupo de entidades financieras / By group of financial entities"
+        sheet["G6"] = "Por segmento / By segment"
+        sheet.append([
+            "Fecha", "Sistema financiero", "EFB públicas", "EFB privadas nacionales",
+            "EFB privadas extranjeras", None, "Empresas", "Familias", "Familias – Personales + TC",
+        ])
+        sheet.append([datetime(2026, 10, 1), 7.28, 7.62, 7.31, 6.69, None, 3.88, 11.71, 15.0])
+        content = BytesIO()
+        workbook.save(content)
+
+        with patch.object(financial, "_latest_bank_report_workbook", return_value=content.getvalue()):
+            rows = financial.fetch_credit_quality(date(2026, 10, 1))
+
+        self.assertEqual(rows, [{
+            "periodo": date(2026, 10, 1),
+            "morosidad_sector_privado_porcentaje": Decimal("7.28"),
+            "morosidad_empresas_porcentaje": Decimal("3.88"),
+            "morosidad_familias_porcentaje": Decimal("11.71"),
+        }])
+
     def test_credit_quality_reads_august_2026_summary_headers(self):
         workbook = Workbook()
         sheet = workbook.active

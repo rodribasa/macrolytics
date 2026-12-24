@@ -524,7 +524,8 @@ def _credit_quality_column_indexes(sheet) -> dict[str, int | None]:
             elif "empresas" in label or "companies" in label:
                 group_starts.setdefault("companies", column)
             if label in {
-                "sistema", "system", "total sector privado", "total private sector",
+                "sistema", "system", "sistema financiero", "financial system",
+                "total sector privado", "total private sector",
             }:
                 direct_columns.setdefault("private", column)
 
