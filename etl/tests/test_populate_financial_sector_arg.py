@@ -288,6 +288,19 @@ class FinancialSectorETLTest(unittest.TestCase):
             Decimal("12.77"),
         )
 
+    def test_credit_quality_prefers_summary_over_grouped_chart(self):
+        workbook = Workbook()
+        chart = workbook.active
+        chart.append(["Fecha", "Sector privado / Private sector", "Familias / Households"])
+        with self.assertRaisesRegex(ValueError, "delinquency sheet"):
+            financial._credit_quality_sheet(workbook)
+
+        chart.append([None, "Ratio de Irregularidad (eje der.)", "Ratio de Irregularidad (eje der.)"])
+        summary = workbook.create_sheet("12")
+        summary.append(["Ratio de irregularidad del crédito al sector privado"])
+        summary.append(["Fecha", "Total sector privado", "Empresas", "Familias"])
+        self.assertIs(financial._credit_quality_sheet(workbook), summary)
+
     def test_credit_quality_reads_august_2026_summary_headers(self):
         workbook = Workbook()
         sheet = workbook.active
