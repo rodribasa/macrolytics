@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Load Argentina's main financial-sector indicators into Dolt.
 
+Run from the repository root:
+    DOLT_DB=mysql://user:@localhost:3306/macroeconomia FINANCIAL_DAYS_BACK=30 python etl/populate_financial_sector_arg.py
+FINANCIAL_DAYS_BACK optionally sets the daily refresh window.
+
 The source is the BCRA Monetary Statistics API v4. The series are selected by
 their fixed official identifiers: international reserves (1), reserve changes
 from currency purchases (78), M2 (109), private-bank BADLAR TNA (7), and
@@ -573,7 +577,16 @@ def _credit_quality_sheet(workbook):
             for row in sheet.iter_rows(min_row=1, max_row=5, values_only=True)
             for value in row
         }
-        if "ratio de irregularidad del crédito al sector privado" in titles:
+        # Older reports identify the chart only by its grouped headers.
+        grouped_headers = {
+            "sector privado / private sector",
+            "familias / households",
+            "ratio de irregularidad (eje der.)",
+        }
+        if (
+            "ratio de irregularidad del crédito al sector privado" in titles
+            or grouped_headers <= titles
+        ):
             indexes = _credit_quality_column_indexes(sheet)
             # Prefer the summary chart, which also publishes companies.
             if indexes["companies"] is not None:
